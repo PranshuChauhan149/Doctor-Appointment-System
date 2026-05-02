@@ -111,45 +111,74 @@ export const updateProfile = async (req, res) => {
 };
 
 export const bookAppointment = async (req, res) => {
+  const session = await Doctor.startSession();
+  session.startTransaction();
+
   try {
     const userId = req.userId;
     const { docId, slotDate, slotTime } = req.body;
 
-    const docData = await Doctor.findById(docId).select("-password");
+    const existingAppointment = await appointmentModel.findOne({
+      docId,
+      slotDate,
+      slotTime,
+      cancelled: false,
+    }).session(session);
+
+    if (existingAppointment) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.json({
+        success: false,
+        message: "This time slot has already been booked. Please select another time.",
+      });
+    }
+
+    const docData = await Doctor.findById(docId).select("-password").session(session);
     if (!docData) {
+      await session.abortTransaction();
+      session.endSession();
       return res.json({ success: false, message: "Doctor not found" });
     }
 
     if (!docData.available) {
+      await session.abortTransaction();
+      session.endSession();
       return res.json({ success: false, message: "Doctor not available" });
     }
 
-    // ✅ handle slots_booked as array of objects
-    let slots_booked = docData.slots_booked || [];
+    let slots_booked = docData.slots_booked || {};
+    
+    if (Array.isArray(slots_booked)) {
+      const converted = {};
+      for (const dateObj of slots_booked) {
+        for (const [date, times] of Object.entries(dateObj)) {
+          converted[date] = times;
+        }
+      }
+      slots_booked = converted;
+    }
 
-    // find if this date already exists
-    let dateObj = slots_booked.find((obj) => obj[slotDate]);
-
-    if (dateObj) {
-      // if time already booked
-      if (dateObj[slotDate].includes(slotTime)) {
-        return res.json({ success: false, message: "Slot not available" });
+    if (slots_booked[slotDate]) {
+      if (slots_booked[slotDate].includes(slotTime)) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.json({
+          success: false,
+          message: "This time slot has already been booked. Please select another time.",
+        });
       } else {
-        dateObj[slotDate].push(slotTime); // push new slot time
+        slots_booked[slotDate].push(slotTime);
       }
     } else {
-      // create new date entry
-      let newDateObj = {};
-      newDateObj[slotDate] = [slotTime];
-      slots_booked.push(newDateObj);
+      slots_booked[slotDate] = [slotTime];
     }
 
     docData.slots_booked = slots_booked;
-    await docData.save();
+    await docData.save({ session });
 
-    const userData = await User.findById(userId).select("-password");
+    const userData = await User.findById(userId).select("-password").session(session);
 
-    // appointment data
     const appointmentData = {
       userId,
       docId,
@@ -162,11 +191,25 @@ export const bookAppointment = async (req, res) => {
     };
 
     const newAppointment = new appointmentModel(appointmentData);
-    await newAppointment.save();
+    await newAppointment.save({ session });
+
+    await session.commitTransaction();
+    session.endSession();
 
     res.json({ success: true, message: "Appointment Booked" });
   } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
+
     console.log("Book Appointment Error:", error);
+
+    if (error.code === 11000) {
+      return res.json({
+        success: false,
+        message: "This time slot has already been booked. Please select another time.",
+      });
+    }
+
     return res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -184,46 +227,81 @@ export const listAppointment = async (req, res) => {
 };
 
 export const cancelAppointment = async (req, res) => {
+  const session = await Doctor.startSession();
+  session.startTransaction();
+
   try {
     const userId = req.userId;
     const { appointmentId } = req.body;
 
-    const appointmentData = await appointmentModel.findById(appointmentId);
+    const appointmentData = await appointmentModel
+      .findById(appointmentId)
+      .session(session);
 
     if (!appointmentData) {
+      await session.abortTransaction();
+      session.endSession();
       return res.json({ success: false, message: "Appointment not found" });
     }
 
     if (appointmentData.userId.toString() !== userId) {
+      await session.abortTransaction();
+      session.endSession();
       return res.json({ success: false, message: "Unauthorized action" });
     }
 
-    // Mark appointment as cancelled
+    if (appointmentData.cancelled) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.json({
+        success: false,
+        message: "Appointment is already cancelled",
+      });
+    }
+
     appointmentData.cancelled = true;
-    await appointmentData.save();
+    await appointmentData.save({ session });
 
     const { docId, slotDate, slotTime } = appointmentData;
 
-    const doctorData = await Doctor.findById(docId);
-    if (doctorData && doctorData.slots_booked[slotDate]) {
-      // Remove the cancelled slot
-      doctorData.slots_booked[slotDate] = doctorData.slots_booked[
-        slotDate
-      ].filter((time) => time !== slotTime);
-
-      // If no slots remain on that day, delete the date key
-      if (doctorData.slots_booked[slotDate].length === 0) {
-        delete doctorData.slots_booked[slotDate];
+    const doctorData = await Doctor.findById(docId).session(session);
+    if (doctorData) {
+      let slots_booked = doctorData.slots_booked || {};
+      
+      if (Array.isArray(slots_booked)) {
+        const converted = {};
+        for (const dateObj of slots_booked) {
+          for (const [date, times] of Object.entries(dateObj)) {
+            converted[date] = times;
+          }
+        }
+        slots_booked = converted;
       }
 
-      await doctorData.save();
+      if (slots_booked[slotDate] && slots_booked[slotDate].includes(slotTime)) {
+        slots_booked[slotDate] = slots_booked[slotDate].filter(
+          (time) => time !== slotTime
+        );
+
+        if (slots_booked[slotDate].length === 0) {
+          delete slots_booked[slotDate];
+        }
+
+        doctorData.slots_booked = slots_booked;
+        await doctorData.save({ session });
+      }
     }
+
+    await session.commitTransaction();
+    session.endSession();
 
     return res.json({
       success: true,
       message: "Appointment cancelled successfully",
     });
   } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
     console.log("Cancel Appointment Error:", error);
     return res.status(500).json({ success: false, message: error.message });
   }

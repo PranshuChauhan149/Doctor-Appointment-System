@@ -131,18 +131,31 @@ export const AppointmentCancel = async (req, res) => {
     const { docId, slotDate, slotTime } = appointmentData;
 
     const doctorData = await Doctor.findById(docId);
-    if (doctorData && doctorData.slots_booked[slotDate]) {
-      // Remove the cancelled slot
-      doctorData.slots_booked[slotDate] = doctorData.slots_booked[
-        slotDate
-      ].filter((time) => time !== slotTime);
-
-      // If no slots remain on that day, delete the date key
-      if (doctorData.slots_booked[slotDate].length === 0) {
-        delete doctorData.slots_booked[slotDate];
+    if (doctorData) {
+      let slots_booked = doctorData.slots_booked || {};
+      
+      if (Array.isArray(slots_booked)) {
+        const converted = {};
+        for (const dateObj of slots_booked) {
+          for (const [date, times] of Object.entries(dateObj)) {
+            converted[date] = times;
+          }
+        }
+        slots_booked = converted;
       }
 
-      await doctorData.save();
+      if (slots_booked[slotDate]) {
+        slots_booked[slotDate] = slots_booked[slotDate].filter(
+          (time) => time !== slotTime
+        );
+
+        if (slots_booked[slotDate].length === 0) {
+          delete slots_booked[slotDate];
+        }
+
+        doctorData.slots_booked = slots_booked;
+        await doctorData.save();
+      }
     }
 
     return res.json({
