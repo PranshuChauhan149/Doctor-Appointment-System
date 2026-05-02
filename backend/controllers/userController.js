@@ -147,11 +147,20 @@ export const bookAppointment = async (req, res) => {
       return res.json({ success: false, message: "Doctor not available" });
     }
 
-    let slots_booked = docData.slots_booked || [];
-    let dateObj = slots_booked.find((obj) => obj[slotDate]);
+    let slots_booked = docData.slots_booked || {};
+    
+    if (Array.isArray(slots_booked)) {
+      const converted = {};
+      for (const dateObj of slots_booked) {
+        for (const [date, times] of Object.entries(dateObj)) {
+          converted[date] = times;
+        }
+      }
+      slots_booked = converted;
+    }
 
-    if (dateObj) {
-      if (dateObj[slotDate].includes(slotTime)) {
+    if (slots_booked[slotDate]) {
+      if (slots_booked[slotDate].includes(slotTime)) {
         await session.abortTransaction();
         session.endSession();
         return res.json({
@@ -159,12 +168,10 @@ export const bookAppointment = async (req, res) => {
           message: "This time slot has already been booked. Please select another time.",
         });
       } else {
-        dateObj[slotDate].push(slotTime);
+        slots_booked[slotDate].push(slotTime);
       }
     } else {
-      let newDateObj = {};
-      newDateObj[slotDate] = [slotTime];
-      slots_booked.push(newDateObj);
+      slots_booked[slotDate] = [slotTime];
     }
 
     docData.slots_booked = slots_booked;
@@ -259,19 +266,25 @@ export const cancelAppointment = async (req, res) => {
 
     const doctorData = await Doctor.findById(docId).session(session);
     if (doctorData) {
-      let slots_booked = doctorData.slots_booked || [];
-      let dateObj = slots_booked.find((obj) => obj[slotDate]);
+      let slots_booked = doctorData.slots_booked || {};
+      
+      if (Array.isArray(slots_booked)) {
+        const converted = {};
+        for (const dateObj of slots_booked) {
+          for (const [date, times] of Object.entries(dateObj)) {
+            converted[date] = times;
+          }
+        }
+        slots_booked = converted;
+      }
 
-      if (dateObj && dateObj[slotDate].includes(slotTime)) {
-        dateObj[slotDate] = dateObj[slotDate].filter(
+      if (slots_booked[slotDate] && slots_booked[slotDate].includes(slotTime)) {
+        slots_booked[slotDate] = slots_booked[slotDate].filter(
           (time) => time !== slotTime
         );
 
-        if (dateObj[slotDate].length === 0) {
-          const index = slots_booked.indexOf(dateObj);
-          if (index > -1) {
-            slots_booked.splice(index, 1);
-          }
+        if (slots_booked[slotDate].length === 0) {
+          delete slots_booked[slotDate];
         }
 
         doctorData.slots_booked = slots_booked;

@@ -46,12 +46,10 @@ const DoctorSchema = new mongoose.Schema(
       type: Number,
       required: true,
     },
-    slots_booked: [
-      {
-        type: Object,
-        default: {},
-      },
-    ],
+    slots_booked: {
+      type: Object,
+      default: {},
+    },
     fees: { type: Number, required: true },
   },
   { minimize: false }

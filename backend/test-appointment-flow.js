@@ -28,7 +28,7 @@ async function cleanupTestData(testUserId, testDocId) {
     if (testDocId) {
       const doctor = await Doctor.findById(testDocId);
       if (doctor) {
-        doctor.slots_booked = [];
+        doctor.slots_booked = {};
         await doctor.save();
       }
     }
@@ -68,7 +68,7 @@ async function createTestDoctor() {
     available: true,
     address: { line1: '123 Test St', line2: 'Test City' },
     date: Date.now(),
-    slots_booked: [],
+    slots_booked: {},
     fees: 500,
   });
   
@@ -106,11 +106,20 @@ async function bookAppointmentDirect(userId, docId, slotDate, slotTime) {
       return { success: false, message: 'Doctor not available' };
     }
 
-    let slots_booked = docData.slots_booked || [];
-    let dateObj = slots_booked.find((obj) => obj[slotDate]);
+    let slots_booked = docData.slots_booked || {};
+    
+    if (Array.isArray(slots_booked)) {
+      const converted = {};
+      for (const dateObj of slots_booked) {
+        for (const [date, times] of Object.entries(dateObj)) {
+          converted[date] = times;
+        }
+      }
+      slots_booked = converted;
+    }
 
-    if (dateObj) {
-      if (dateObj[slotDate].includes(slotTime)) {
+    if (slots_booked[slotDate]) {
+      if (slots_booked[slotDate].includes(slotTime)) {
         await session.abortTransaction();
         session.endSession();
         return { 
@@ -119,12 +128,10 @@ async function bookAppointmentDirect(userId, docId, slotDate, slotTime) {
           reason: 'duplicate_slot' 
         };
       } else {
-        dateObj[slotDate].push(slotTime);
+        slots_booked[slotDate].push(slotTime);
       }
     } else {
-      let newDateObj = {};
-      newDateObj[slotDate] = [slotTime];
-      slots_booked.push(newDateObj);
+      slots_booked[slotDate] = [slotTime];
     }
 
     docData.slots_booked = slots_booked;
@@ -203,19 +210,25 @@ async function cancelAppointmentDirect(userId, appointmentId) {
 
     const doctorData = await Doctor.findById(docId).session(session);
     if (doctorData) {
-      let slots_booked = doctorData.slots_booked || [];
-      let dateObj = slots_booked.find((obj) => obj[slotDate]);
+      let slots_booked = doctorData.slots_booked || {};
+      
+      if (Array.isArray(slots_booked)) {
+        const converted = {};
+        for (const dateObj of slots_booked) {
+          for (const [date, times] of Object.entries(dateObj)) {
+            converted[date] = times;
+          }
+        }
+        slots_booked = converted;
+      }
 
-      if (dateObj && dateObj[slotDate].includes(slotTime)) {
-        dateObj[slotDate] = dateObj[slotDate].filter(
+      if (slots_booked[slotDate] && slots_booked[slotDate].includes(slotTime)) {
+        slots_booked[slotDate] = slots_booked[slotDate].filter(
           (time) => time !== slotTime
         );
 
-        if (dateObj[slotDate].length === 0) {
-          const index = slots_booked.indexOf(dateObj);
-          if (index > -1) {
-            slots_booked.splice(index, 1);
-          }
+        if (slots_booked[slotDate].length === 0) {
+          delete slots_booked[slotDate];
         }
 
         doctorData.slots_booked = slots_booked;
@@ -238,9 +251,19 @@ async function verifyState(docId, slotDate, slotTime, expectedSlotBooked, expect
   console.log('\n🔍 Verifying state consistency...');
   
   const doctor = await Doctor.findById(docId);
-  const slots_booked = doctor.slots_booked || [];
-  let dateObj = slots_booked.find((obj) => obj[slotDate]);
-  const isSlotInBooked = dateObj && dateObj[slotDate] && dateObj[slotDate].includes(slotTime);
+  let slots_booked = doctor.slots_booked || {};
+  
+  if (Array.isArray(slots_booked)) {
+    const converted = {};
+    for (const dateObj of slots_booked) {
+      for (const [date, times] of Object.entries(dateObj)) {
+        converted[date] = times;
+      }
+    }
+    slots_booked = converted;
+  }
+  
+  const isSlotInBooked = slots_booked[slotDate] && slots_booked[slotDate].includes(slotTime);
   
   console.log(`   slots_booked contains [${slotDate}:${slotTime}]: ${isSlotInBooked}`);
   console.log(`   Expected: ${expectedSlotBooked}`);
