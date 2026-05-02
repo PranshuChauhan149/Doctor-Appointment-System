@@ -111,45 +111,67 @@ export const updateProfile = async (req, res) => {
 };
 
 export const bookAppointment = async (req, res) => {
+  const session = await Doctor.startSession();
+  session.startTransaction();
+
   try {
     const userId = req.userId;
     const { docId, slotDate, slotTime } = req.body;
 
-    const docData = await Doctor.findById(docId).select("-password");
+    const existingAppointment = await appointmentModel.findOne({
+      docId,
+      slotDate,
+      slotTime,
+      cancelled: false,
+    }).session(session);
+
+    if (existingAppointment) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.json({
+        success: false,
+        message: "This time slot has already been booked. Please select another time.",
+      });
+    }
+
+    const docData = await Doctor.findById(docId).select("-password").session(session);
     if (!docData) {
+      await session.abortTransaction();
+      session.endSession();
       return res.json({ success: false, message: "Doctor not found" });
     }
 
     if (!docData.available) {
+      await session.abortTransaction();
+      session.endSession();
       return res.json({ success: false, message: "Doctor not available" });
     }
 
-    // ✅ handle slots_booked as array of objects
     let slots_booked = docData.slots_booked || [];
-
-    // find if this date already exists
     let dateObj = slots_booked.find((obj) => obj[slotDate]);
 
     if (dateObj) {
-      // if time already booked
       if (dateObj[slotDate].includes(slotTime)) {
-        return res.json({ success: false, message: "Slot not available" });
+        await session.abortTransaction();
+        session.endSession();
+        return res.json({
+          success: false,
+          message: "This time slot has already been booked. Please select another time.",
+        });
       } else {
-        dateObj[slotDate].push(slotTime); // push new slot time
+        dateObj[slotDate].push(slotTime);
       }
     } else {
-      // create new date entry
       let newDateObj = {};
       newDateObj[slotDate] = [slotTime];
       slots_booked.push(newDateObj);
     }
 
     docData.slots_booked = slots_booked;
-    await docData.save();
+    await docData.save({ session });
 
-    const userData = await User.findById(userId).select("-password");
+    const userData = await User.findById(userId).select("-password").session(session);
 
-    // appointment data
     const appointmentData = {
       userId,
       docId,
@@ -162,11 +184,25 @@ export const bookAppointment = async (req, res) => {
     };
 
     const newAppointment = new appointmentModel(appointmentData);
-    await newAppointment.save();
+    await newAppointment.save({ session });
+
+    await session.commitTransaction();
+    session.endSession();
 
     res.json({ success: true, message: "Appointment Booked" });
   } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
+
     console.log("Book Appointment Error:", error);
+
+    if (error.code === 11000) {
+      return res.json({
+        success: false,
+        message: "This time slot has already been booked. Please select another time.",
+      });
+    }
+
     return res.status(500).json({ success: false, message: error.message });
   }
 };
