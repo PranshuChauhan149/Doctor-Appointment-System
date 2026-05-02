@@ -15,6 +15,7 @@ const Appointment = () => {
   const [slotIndex, setSlotIndex] = useState(0);
   const [slotTime, setSlotTime] = useState('');
   const [relatedDoctors, setRelatedDoctors] = useState([]);
+  const [isBooking, setIsBooking] = useState(false);
 
   // Helper functions for formatting
   const formatDate = (dateStr) => {
@@ -88,6 +89,12 @@ const Appointment = () => {
       return;
     }
 
+    if (isBooking) {
+      return;
+    }
+
+    setIsBooking(true);
+
     try {
       const selectedDate = new Date(docSlots[slotIndex].date);
       const day = selectedDate.getDate();
@@ -115,6 +122,8 @@ const Appointment = () => {
     } catch (error) {
       console.error('❌ Book appointment error:', error);
       toast.error('Something went wrong');
+    } finally {
+      setIsBooking(false);
     }
   };
 
@@ -186,10 +195,11 @@ const Appointment = () => {
               <span className="font-semibold">{formatTime(slotTime)}</span>
             </p>
             <button
-              className="px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition"
+              className="px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition disabled:opacity-50 disabled:cursor-not-allowed"
               onClick={bookAppointment}
+              disabled={isBooking}
             >
-              Confirm Appointment
+              {isBooking ? 'Booking...' : 'Confirm Appointment'}
             </button>
           </div>
         )}
